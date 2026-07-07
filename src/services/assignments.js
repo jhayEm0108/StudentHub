@@ -1,6 +1,6 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, query as firestoreQuery, getDoc, getDocs, setDoc, updateDoc, where } from 'firebase/firestore';
 import { deleteObject, getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
-import { db, storage } from './firebase';
+import { auth, db, storage } from './firebase';
 
 const ASSIGNMENTS_COLLECTION = 'assignments';
 const SUBMISSIONS_COLLECTION = 'submissions';
@@ -86,10 +86,20 @@ export async function getAssignment(id) {
 
 export async function listAssignments({ subject, teacherId } = {}) {
   try {
-    const snap = await getDocs(collection(db, ASSIGNMENTS_COLLECTION));
+    if (!auth.currentUser) {
+      console.warn('listAssignments: no authenticated user; returning empty list to avoid permission error');
+      return [];
+    }
+    let collRef = collection(db, ASSIGNMENTS_COLLECTION);
+    let q = null;
+    const filters = [];
+    if (subject) filters.push(where('subject', '==', subject));
+    if (teacherId) filters.push(where('teacherId', '==', teacherId));
+    if (filters.length > 0) {
+      q = firestoreQuery(collRef, ...filters);
+    }
+    const snap = q ? await getDocs(q) : await getDocs(collRef);
     let items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    if (subject) items = items.filter((it) => it.subject === subject);
-    if (teacherId) items = items.filter((it) => it.teacherId === teacherId);
     items.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
     return items;
   } catch (err) {
@@ -172,6 +182,10 @@ export async function deleteSubmission(submissionId) {
 
 export async function listSubmissionsByAssignment(assignmentId) {
   try {
+    if (!auth.currentUser) {
+      console.warn('listSubmissionsByAssignment: no authenticated user; returning empty list to avoid permission error');
+      return [];
+    }
     const snap = await getDocs(collection(db, SUBMISSIONS_COLLECTION));
     const items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => s.assignmentId === assignmentId);
     items.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : a.submittedAt > b.submittedAt ? -1 : 0));
@@ -184,6 +198,10 @@ export async function listSubmissionsByAssignment(assignmentId) {
 
 export async function listSubmissionsByStudent(studentId) {
   try {
+    if (!auth.currentUser) {
+      console.warn('listSubmissionsByStudent: no authenticated user; returning empty list to avoid permission error');
+      return [];
+    }
     const snap = await getDocs(collection(db, SUBMISSIONS_COLLECTION));
     const items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => s.studentId === studentId);
     items.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : a.submittedAt > b.submittedAt ? -1 : 0));

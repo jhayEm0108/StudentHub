@@ -32,7 +32,7 @@ function StatCard({ label, value, color, onPress }) {
 export default function TeacherDashboard() {
   const router = useRouter();
   const checkingAuth = useRequireAuth();
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [profile, setProfile] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [students, setStudents] = useState([]);
@@ -83,8 +83,8 @@ export default function TeacherDashboard() {
   };
 
   useEffect(() => {
-    if (!checkingAuth) loadAll();
-  }, [checkingAuth]);
+    if (!loading && user) loadAll();
+  }, [loading, user]);
 
   const stats = useMemo(() => {
     const totalAssignments = assignments.length;
@@ -97,6 +97,15 @@ export default function TeacherDashboard() {
 
   if (checkingAuth) return null;
 
+  const handleBack = () => {
+    if (typeof router.canGoBack === 'function' && router.canGoBack()) {
+      router.back();
+      return;
+    }
+
+    router.replace('/teacher-dashboard');
+  };
+
   return (
     <View style={styles.page}>
       <ScrollView
@@ -106,21 +115,7 @@ export default function TeacherDashboard() {
       >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingTop: 6, marginBottom: 8 }}>
           <Pressable
-            onPress={() => {
-              try {
-                // prefer safe canGoBack when available
-                if (typeof router.canGoBack === 'function') {
-                  if (router.canGoBack()) router.back();
-                  else router.push('/assignments');
-                } else {
-                  // fallback: attempt back, otherwise go to assignments
-                  router.back?.();
-                  router.push('/assignments');
-                }
-              } catch (err) {
-                router.push('/assignments');
-              }
-            }}
+            onPress={handleBack}
             style={{ paddingVertical: 6, paddingHorizontal: 10, backgroundColor: '#E5E7EB', borderRadius: 6 }}
           >
             <Text style={{ color: '#1F2937', fontSize: 16, fontWeight: '700' }}>← Back</Text>
@@ -166,20 +161,25 @@ export default function TeacherDashboard() {
         {assignments.length === 0 ? (
           <Card style={{ padding: 24 }}><Text style={{ color: '#64748B' }}>No assignments yet.</Text></Card>
         ) : (
-          assignments.slice(0,5).map((a) => (
-            <Card key={a.id} style={styles.assignmentRow}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <View>
-                  <Text style={styles.assignmentTitle}>{a.title}</Text>
-                  <Text style={styles.assignmentMeta}>{a.subject || 'General'} • Due {a.dueDate ? new Date(a.dueDate).toLocaleDateString() : '—'}</Text>
+          assignments.slice(0,5).map((a) => {
+            const assignmentSubmissions = submissions.filter((s) => s.assignmentId === a.id);
+            const hasUngraded = assignmentSubmissions.some(s => !s.grade || s.status !== 'Graded');
+            return (
+              <Card key={a.id} style={styles.assignmentRow}>
+                {hasUngraded && <View style={styles.newIndicator} />}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View>
+                    <Text style={styles.assignmentTitle}>{a.title}</Text>
+                    <Text style={styles.assignmentMeta}>{a.subject || 'General'} • Due {a.dueDate ? new Date(a.dueDate).toLocaleDateString() : '—'}</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.assignmentCount}>{submissions.filter((s) => s.assignmentId === a.id).length} submissions</Text>
+                    <AppButton label="View" onPress={() => router.push(`/assignments/${a.id}/submissions`)} color="#2563EB" />
+                  </View>
                 </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.assignmentCount}>{submissions.filter((s) => s.assignmentId === a.id).length} submissions</Text>
-                  <AppButton label="View" onPress={() => router.push(`/assignments/${a.id}/submissions`)} color="#2563EB" />
-                </View>
-              </View>
-            </Card>
-          ))
+              </Card>
+            );
+          })
         )}
 
         <SectionHeader title="Recent Submissions" />
@@ -188,6 +188,7 @@ export default function TeacherDashboard() {
         ) : (
           submissions.slice(0,6).map((s) => (
             <Card key={s.id} style={styles.submissionRow}>
+              {(!s.grade || s.status !== 'Graded') && <View style={styles.newIndicator} />}
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <View>
                   <Text style={styles.submissionStudent}>{studentNames[s.studentId] || s.studentId}</Text>
@@ -199,6 +200,30 @@ export default function TeacherDashboard() {
               </View>
             </Card>
           ))
+        )}
+
+        <SectionHeader title="Recent Students" />
+        {students.length === 0 ? (
+          <Card style={{ padding: 24 }}><Text style={{ color: '#64748B' }}>No students yet.</Text></Card>
+        ) : (
+          students.slice(0,5).map((student) => {
+            const studentSubmissions = submissions.filter((s) => s.studentId === (student.id || student.uid));
+            const hasUngraded = studentSubmissions.some(s => !s.grade || s.status !== 'Graded');
+            return (
+              <Card key={student.id || student.uid} style={styles.studentRow}>
+                {hasUngraded && <View style={styles.newIndicator} />}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View>
+                    <Text style={styles.studentTitle}>{student.fullName || student.email}</Text>
+                    <Text style={styles.studentMeta}>{studentSubmissions.length} submissions • {studentSubmissions.filter(s => s.grade || s.status === 'Graded').length} graded</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    {hasUngraded && <Text style={styles.pendingText}>Pending</Text>}
+                  </View>
+                </View>
+              </Card>
+            );
+          })
         )}
 
         <View style={{ height: 120 }} />
@@ -237,4 +262,17 @@ const styles = StyleSheet.create({
   submissionStudent: { fontWeight: '700', color: '#0F172A' },
   submissionMeta: { color: '#64748B', marginTop: 4 },
   submissionStatus: { fontWeight: '700', marginBottom: 8 },
+  studentRow: { marginBottom: 10 },
+  studentTitle: { fontWeight: '700', fontSize: 16, color: '#0F172A' },
+  studentMeta: { color: '#64748B', marginTop: 4, fontSize: 13 },
+  pendingText: { color: '#F59E0B', fontWeight: '700', fontSize: 12 },
+  newIndicator: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EF4444',
+  },
 });

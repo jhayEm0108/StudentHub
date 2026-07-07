@@ -1,29 +1,89 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { listAssignments, listSubmissionsByAssignment, listSubmissionsByStudent } from '../services/assignments';
+import { auth } from '../services/firebase';
 import { loadUserProfile } from '../services/firestoreStorage';
+
+function NotificationBadge({ count }: { count: number }) {
+  if (!count || count === 0) return null;
+  return (
+    <View style={styles.badge}>
+      <Text style={styles.badgeText}>{count > 9 ? '9+' : count}</Text>
+    </View>
+  );
+}
+
+function NotificationDot() {
+  return <View style={styles.dot} />;
+}
 
 export default function BottomNav() {
   const router = useRouter();
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [isTeacher, setIsTeacher] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const currentRoute = pathname?.split('?')[0] || '';
-  const isActive = (route) => currentRoute === route || currentRoute.startsWith(`${route}/`);
+  const isActive = (route: string) => currentRoute === route || currentRoute.startsWith(`${route}/`);
 
-  const featureOptions = [
+  const featureOptions = useMemo(() => [
     { label: 'Assignments', icon: 'assignment', route: '/assignments' },
     isTeacher && { label: 'Teacher Dashboard', icon: 'dashboard', route: '/teacher-dashboard' },
     { label: 'Profile', icon: 'person-outline', route: '/profile' },
-  ].filter(Boolean);
+  ].filter(Boolean) as Array<{ label: string; icon: string; route: string }>, [isTeacher]);
 
+  // Check for new submissions/updates
+  useEffect(() => {
+    const checkForUpdates = async () => {
+      try {
+        if (!auth.currentUser) return;
+        
+        if (isTeacher) {
+          const assignments = await listAssignments({ teacherId: auth.currentUser.uid });
+          let newSubmissionCount = 0;
+          
+          for (const assignment of assignments) {
+            const submissions = await listSubmissionsByAssignment(assignment.id);
+            // Count ungraded submissions
+            const ungradedCount = submissions.filter((s: any) => !s.grade || s.status !== 'Graded').length;
+            newSubmissionCount += ungradedCount;
+          }
+          
+          setUnreadCount(newSubmissionCount);
+        } else {
+          // For students: check for unsubmitted assignments
+          const allAssignments = await listAssignments({});
+          const studentSubmissions = await listSubmissionsByStudent(auth.currentUser.uid);
+          
+          // Count unsubmitted assignments
+          const submittedAssignmentIds = new Set(studentSubmissions.map((s: any) => s.assignmentId));
+          const unsubmittedCount = allAssignments.filter((a: any) => !a.completed && !submittedAssignmentIds.has(a.id)).length;
+          
+          setUnreadCount(unsubmittedCount);
+        }
+      } catch (err) {
+        console.warn('Failed to check for updates', err);
+      }
+    };
 
-  const handleNavigate = (route) => {
+    checkForUpdates();
+    // Check every 30 seconds for new updates
+    const interval = setInterval(checkForUpdates, 30000);
+    return () => clearInterval(interval);
+  }, [isTeacher, pathname]);
+
+  const handleNavigate = (route: string) => {
     setMenuOpen(false);
-    router.push(route);
+    router.push(route as any);
   };
+
+  // Clear notification on component mount (refresh)
+  useEffect(() => {
+    setUnreadCount(0);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -41,16 +101,22 @@ export default function BottomNav() {
       {menuOpen ? (
         <Pressable style={styles.menuOverlay} onPress={() => setMenuOpen(false)}>
           <View style={styles.menuCard}>
-            {featureOptions.map((option, index) => (
-              <TouchableOpacity
-                key={option.route}
-                style={[styles.menuItem, index === featureOptions.length - 1 && styles.menuItemLast]}
-                onPress={() => handleNavigate(option.route)}
-              >
-                <MaterialIcons name={option.icon} size={20} color="#2563EB" />
-                <Text style={styles.menuItemLabel}>{option.label}</Text>
-              </TouchableOpacity>
-            ))}
+            {featureOptions.map((option, index) => {
+              const hasUpdate = (option.route === '/assignments' && !isTeacher && unreadCount > 0);
+              return (
+                <TouchableOpacity
+                  key={option.route}
+                  style={[styles.menuItem, index === featureOptions.length - 1 && styles.menuItemLast]}
+                  onPress={() => handleNavigate(option.route)}
+                >
+                  <View style={{ position: 'relative' }}>
+                    <MaterialIcons name={option.icon as any} size={20} color="#2563EB" />
+                    {hasUpdate && <NotificationDot />}
+                  </View>
+                  <Text style={styles.menuItemLabel}>{option.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </Pressable>
       ) : null}
@@ -60,7 +126,10 @@ export default function BottomNav() {
           style={[styles.navBtn, isActive('/assignments') && styles.activeNavBtn]}
           onPress={() => router.push('/assignments')}
         >
-          <MaterialIcons name="assignment" size={24} color={isActive('/assignments') ? '#2563EB' : '#64748B'} />
+          <View style={styles.iconContainer}>
+            <MaterialIcons name="assignment" size={24} color={isActive('/assignments') ? '#2563EB' : '#64748B'} />
+            {!isTeacher && unreadCount > 0 && <NotificationDot />}
+          </View>
           <Text style={[styles.navLabel, isActive('/assignments') && styles.activeNavLabel]}>Assignments</Text>
         </TouchableOpacity>
 
@@ -69,7 +138,10 @@ export default function BottomNav() {
             style={[styles.navBtn, isActive('/teacher-dashboard') && styles.activeNavBtn]}
             onPress={() => router.push('/teacher-dashboard')}
           >
-            <MaterialIcons name="dashboard" size={24} color={isActive('/teacher-dashboard') ? '#2563EB' : '#64748B'} />
+            <View style={styles.iconContainer}>
+              <MaterialIcons name="dashboard" size={24} color={isActive('/teacher-dashboard') ? '#2563EB' : '#64748B'} />
+              {isTeacher && unreadCount > 0 && <NotificationDot />}
+            </View>
             <Text style={[styles.navLabel, isActive('/teacher-dashboard') && styles.activeNavLabel]}>Teacher</Text>
           </TouchableOpacity>
         ) : null}
@@ -96,7 +168,7 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   menuOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'transparent',
     justifyContent: 'flex-end',
     alignItems: 'center',
@@ -184,5 +256,42 @@ const styles = StyleSheet.create({
   activeNavLabel: {
     color: '#2563EB',
     fontWeight: '700',
+  },
+  iconContainer: {
+    position: 'relative',
+    width: 24,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  badge: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    backgroundColor: '#EF4444',
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+    paddingHorizontal: 4,
+  },
+  dot: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
 });

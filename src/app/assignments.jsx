@@ -1,8 +1,9 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { useRouter, useSearchParams as useSearchParamsFromExpoRouter } from 'expo-router';
+import { collection, getDocs } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import BottomNav from '../components/bottom-nav';
 import { AppButton, BackToDashboard, Card, InputField, SectionHeader } from '../components/ui';
 import useRequireAuth from '../hooks/useRequireAuth';
@@ -15,7 +16,8 @@ import {
     toggleAssignmentCompletion,
     updateAssignment,
 } from '../services/assignments';
-import { auth } from '../services/firebase';
+import { useAuth } from '../services/authContext';
+import { auth, db, isFirebaseInitialized } from '../services/firebase';
 import { getUserProfileById, loadUserProfile } from '../services/firestoreStorage';
 import { validateInput } from '../services/validation';
 
@@ -65,6 +67,7 @@ const getMonthCalendar = (monthDate) => {
 
 export default function AssignmentsScreen() {
   const checkingAuth = useRequireAuth();
+  const { user, loading } = useAuth();
   const [assignments, setAssignments] = useState([]);
   const [teacherProfiles, setTeacherProfiles] = useState({});
   const [submissions, setSubmissions] = useState([]);
@@ -101,10 +104,14 @@ export default function AssignmentsScreen() {
   const loadAssignments = async () => {
     setRefreshing(true);
     try {
+      console.log('loadAssignments: invoked');
       const user = auth.currentUser;
+      console.log('loadAssignments: auth.currentUser =', user);
       const profile = await loadUserProfile();
+      console.log('loadAssignments: loaded profile =', profile);
       setRole(profile.role || 'Student');
       const query = profile.role === 'Teacher' ? { teacherId: user?.uid } : {};
+      console.log('loadAssignments: query =', query);
       const list = await listAssignments(query);
       setAssignments(list);
 
@@ -124,15 +131,36 @@ export default function AssignmentsScreen() {
       }
     } catch (error) {
       console.error('Failed to load assignments:', error);
+      console.error('Failed to load assignments stack:', error?.stack || error);
       setAssignments([]);
     } finally {
       setRefreshing(false);
     }
   };
 
+  // Smoke-test Firebase initialization and a basic Firestore read for debugging
   useEffect(() => {
-    loadAssignments();
+    (async () => {
+      try {
+        console.log('Firebase initialized?', isFirebaseInitialized());
+        console.log('Auth currentUser (debug):', auth.currentUser);
+        if (!auth.currentUser) {
+          console.log('Skipping Firestore test read: not authenticated');
+          return;
+        }
+        const snap = await getDocs(collection(db, 'assignments'));
+        console.log('Firestore test read: assignments count =', snap.size);
+      } catch (err) {
+        console.error('Firestore test read failed:', err);
+      }
+    })();
   }, []);
+
+  useEffect(() => {
+    if (!loading && user) {
+      loadAssignments();
+    }
+  }, [loading, user]);
 
   // Open create form when navigated with ?create=1 (safe: only call hook when available)
   useEffect(() => {
@@ -188,11 +216,11 @@ export default function AssignmentsScreen() {
       try {
         if (editingId) {
           await updateAssignment(editingId, payload);
-          const updated = await listAssignments({});
+          const updated = await listAssignments(role === 'Teacher' ? { teacherId: auth.currentUser?.uid } : {});
           setAssignments(updated);
         } else {
           await createAssignment(payload);
-          const updated = await listAssignments({});
+          const updated = await listAssignments(role === 'Teacher' ? { teacherId: auth.currentUser?.uid } : {});
           setAssignments(updated);
         }
       } catch (err) {
@@ -219,16 +247,35 @@ export default function AssignmentsScreen() {
   }
 
   function handleRemove(id) {
-    (async () => {
-      try {
-        await deleteAssignment(id);
-        const updated = await listAssignments({});
-        setAssignments(updated);
-      } catch (err) {
-        console.error('Delete failed', err);
-        alert('Failed to delete assignment.');
-      }
-    })();
+    const assignmentToDelete = assignments.find(a => a.id === id);
+    const assignmentTitle = assignmentToDelete?.title || 'this assignment';
+    
+    Alert.alert(
+      'Delete Assignment',
+      `Are you sure you want to delete "${assignmentTitle}"? This action cannot be undone.`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Delete',
+          onPress: () => {
+            (async () => {
+              try {
+                await deleteAssignment(id);
+                const updated = await listAssignments(role === 'Teacher' ? { teacherId: auth.currentUser?.uid } : {});
+                setAssignments(updated);
+              } catch (err) {
+                console.error('Delete failed', err);
+                alert('Failed to delete assignment.');
+              }
+            })();
+          },
+          style: 'destructive',
+        },
+      ]
+    );
   }
 
   async function toggleComplete(id) {
@@ -321,6 +368,7 @@ export default function AssignmentsScreen() {
 
     return (
       <Card key={item.id} style={[styles.assignmentCard, item.completed && styles.completedCard]}>
+        {role === 'Student' && !hasSubmitted && !isClosed && <View style={styles.newIndicator} />}
         <View style={styles.row}>
           <Text style={[styles.itemTitle, item.completed && styles.completedText]}>{item.title}</Text>
           <Text
@@ -870,5 +918,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     marginBottom: 4,
+  },
+  newIndicator: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EF4444',
   },
 });

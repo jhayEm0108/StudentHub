@@ -11,7 +11,7 @@ export default function TeacherSubmissions() {
   const router = useRouter();
   const searchParams = useLocalSearchParams();
   const checkingAuth = useRequireAuth();
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [submissions, setSubmissions] = useState([]);
   const [studentNames, setStudentNames] = useState({});
   const [filterStatus, setFilterStatus] = useState('All');
@@ -42,23 +42,38 @@ export default function TeacherSubmissions() {
   };
 
   useEffect(() => {
-    if (!checkingAuth) loadSubmissions();
-  }, [checkingAuth]);
+    if (!loading && user) loadSubmissions();
+  }, [loading, user]);
+
+  const statusParam = Array.isArray(searchParams?.status)
+    ? searchParams.status[0]
+    : searchParams?.status;
 
   useEffect(() => {
-    const status = String(searchParams?.status || 'All');
+    const status = String(statusParam || 'All');
     if (['All', 'Submitted', 'Graded'].includes(status)) {
       setFilterStatus(status);
     } else {
       setFilterStatus('All');
     }
-  }, [searchParams]);
+  }, [statusParam]);
 
   if (checkingAuth) return null;
 
-  const filteredSubmissions = filterStatus === 'All'
-    ? submissions
-    : submissions.filter((s) => s.status === filterStatus);
+  const handleBack = () => {
+    if (router.canGoBack?.()) {
+      router.back();
+      return;
+    }
+    router.replace('/teacher-dashboard');
+  };
+
+  const normalizeStatus = (submission) => submission.status ? submission.status : 'Submitted';
+
+  const filteredSubmissions = submissions
+    .map((submission) => ({ ...submission, displayStatus: normalizeStatus(submission) }))
+    .filter((s) => filterStatus === 'All' ? true : s.displayStatus === filterStatus)
+    .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
 
   return (
     <ScrollView 
@@ -67,7 +82,7 @@ export default function TeacherSubmissions() {
     >
       <View style={{ paddingHorizontal: 12, paddingTop: 6 }}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           style={{ paddingVertical: 6, paddingHorizontal: 10, backgroundColor: '#E5E7EB', borderRadius: 6, alignSelf: 'flex-start', marginBottom: 8 }}
         >
           <Text style={{ color: '#1F2937', fontSize: 16, fontWeight: '700' }}>← Back</Text>
@@ -84,7 +99,11 @@ export default function TeacherSubmissions() {
           {['All', 'Submitted', 'Graded'].map((status) => (
             <Pressable
               key={status}
-              onPress={() => setFilterStatus(status)}
+              onPress={() => {
+                setFilterStatus(status);
+                const nextStatus = status === 'All' ? undefined : status;
+                router.setParams({ status: nextStatus });
+              }}
               style={[
                 styles.filterButton,
                 filterStatus === status && styles.filterButtonActive
@@ -108,6 +127,7 @@ export default function TeacherSubmissions() {
       ) : (
         filteredSubmissions.map((s) => (
           <Card key={s.id} style={styles.submissionCard}>
+            {(!s.grade || s.status !== 'Graded') && <View style={styles.newIndicator} />}
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.studentName}>{studentNames[s.studentId] || s.studentId}</Text>
@@ -131,7 +151,7 @@ export default function TeacherSubmissions() {
                 ) : null}
                 <AppButton 
                   label="View" 
-                  onPress={() => router.push(`/assignments/${s.assignmentId}`)}
+                  onPress={() => router.push(`/assignments/${s.assignmentId}/submissions?studentId=${s.studentId}`)}
                   color="#2563EB" 
                 />
               </View>
@@ -216,5 +236,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
     marginBottom: 8,
+  },
+  newIndicator: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EF4444',
   },
 });

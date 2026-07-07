@@ -7,7 +7,7 @@ import { gradeSubmission, listSubmissionsByAssignment } from '../../../services/
 import { getUserProfileById } from '../../../services/firestoreStorage';
 
 export default function AssignmentSubmissions() {
-  const { id } = useLocalSearchParams();
+  const { id, studentId } = useLocalSearchParams();
   const router = useRouter();
   const [submissions, setSubmissions] = useState([]);
   const [studentNames, setStudentNames] = useState({});
@@ -18,12 +18,13 @@ export default function AssignmentSubmissions() {
     (async () => {
       try {
         const list = await listSubmissionsByAssignment(id);
+        const filteredList = studentId ? list.filter(s => s.studentId === studentId) : list;
         if (mounted) {
-          setSubmissions(list);
+          setSubmissions(filteredList);
           
           // Fetch student profiles
           const names = {};
-          for (const submission of list) {
+          for (const submission of filteredList) {
             const profile = await getUserProfileById(submission.studentId);
             names[submission.studentId] = profile?.fullName || submission.studentId;
           }
@@ -34,7 +35,7 @@ export default function AssignmentSubmissions() {
       }
     })();
     return () => (mounted = false);
-  }, [id]);
+  }, [id, studentId]);
 
   const handleGrade = async (submissionId, grade) => {
     const trimmedGrade = String(grade || '').trim().toUpperCase();
@@ -44,11 +45,12 @@ export default function AssignmentSubmissions() {
     try {
       await gradeSubmission(submissionId, { grade: trimmedGrade, feedback: '', graderId: 'teacher' });
       const updated = await listSubmissionsByAssignment(id);
-      setSubmissions(updated);
+      const filteredUpdated = studentId ? updated.filter(s => s.studentId === studentId) : updated;
+      setSubmissions(filteredUpdated);
       
       // Fetch student profiles
       const names = {};
-      for (const submission of updated) {
+      for (const submission of filteredUpdated) {
         const profile = await getUserProfileById(submission.studentId);
         names[submission.studentId] = profile?.fullName || submission.studentId;
       }
@@ -77,6 +79,7 @@ export default function AssignmentSubmissions() {
       ) : (
         submissions.map((s) => (
           <Card key={s.id} style={styles.card}>
+            {(!s.grade || s.status !== 'Graded') && <View style={styles.newIndicator} />}
             <Text style={styles.studentName}>Student: {studentNames[s.studentId] || s.studentId}</Text>
             <Text style={styles.metaText}>Status: {s.status}</Text>
             <Text style={styles.metaText}>Grade: {s.grade ?? '—'}</Text>
@@ -166,5 +169,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  newIndicator: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EF4444',
   },
 });
